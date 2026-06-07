@@ -4,7 +4,7 @@ import pandas as pd
 
 class LPPStrategy(BaseStrategy):
     '''A class with abstract method used to generate trading signal'''
-    def __init__(self, 
+    def __init__(self,
                  ticker,
                  side: str = None,
                  entry: str = None,
@@ -13,9 +13,10 @@ class LPPStrategy(BaseStrategy):
                  premarket_start = time(9, 0),
                  premarket_end = time(10, 0),
                  session_start = time(10, 0),
-                 session_end = time(17, 30)
+                 session_end = time(17, 30),
+                 name: str = None,
                  ):
-        super().__init__(f'LPP Strategy')
+        super().__init__(name or f'LPP {ticker} {side} E:{entry} SL:{sl} TP:{tp}')
         self.ticker = ticker
         self.side = side
         self.entry = entry
