@@ -13,12 +13,9 @@ __pycache__/
 venv/
 env/
 
-# Data files — too large for git
-data/FDAX_M1_OHLC.csv
-data/FDAX_trades_raw.csv
-data/NQ_session_ticks.csv
-data/NQ_trades_raw.csv
-data/NQ_M1_OHLC.csv
+# Data files — too large for git. Ignore every CSV under data/ rather than listing them,
+# so a new tape or OHLC export is never committed by accident. Loader code stays tracked.
+data/*.csv
 
 # IDE
 .vscode/
