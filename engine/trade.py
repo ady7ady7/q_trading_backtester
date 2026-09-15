@@ -90,7 +90,104 @@ class Trade:
     def position_id(self) -> str:
         '''Read-only property of position id - generated in Position'''
         return self._position_id
-    
+
+    # --- Read-only views of the trade as it was recorded ---
+    # A closed trade is a historical fact, so these expose the stored values without allowing
+    # them to be rewritten. Reporting, DataFrame export and analysis read through these rather
+    # than reaching for the underscore attributes.
+
+    @property
+    def ticker(self) -> str:
+        '''Instrument the trade was taken on.'''
+        return self._ticker
+
+    @property
+    def side(self) -> str:
+        '''BUY or SELL, normalised to upper case at construction.'''
+        return self._side
+
+    @property
+    def entry_price(self) -> float:
+        '''Price the position was opened at.'''
+        return self._entry_price
+
+    @property
+    def exit_price(self) -> float:
+        '''Price the position was closed at.'''
+        return self._exit_price
+
+    @property
+    def quantity(self) -> float:
+        '''Units traded.'''
+        return self._quantity
+
+    @property
+    def entry_time(self) -> Optional[str]:
+        '''Timestamp of the entry, as recorded (ISO string) or None.'''
+        return self._entry_time
+
+    @property
+    def exit_time(self) -> Optional[str]:
+        '''Timestamp of the exit, as recorded (ISO string) or None.'''
+        return self._exit_time
+
+    @property
+    def stop_loss(self) -> Optional[float]:
+        '''Stop level the position carried, or None if it had no stop.'''
+        return self._stop_loss
+
+    @property
+    def take_profit(self) -> Optional[float]:
+        '''Target level the position carried, or None if it had no target.'''
+        return self._take_profit
+
+    @property
+    def exit_reason(self) -> str:
+        '''Lower-case reason the position closed, e.g. 'buy tp hit'. Empty string if unset.'''
+        return self._exit_reason
+
+    @property
+    def risk_points(self) -> Optional[float]:
+        '''
+        Distance from entry to stop, in instrument points — the 1R the trade was risking.
+
+        Returns None when no stop was set (CONDITION_CLOSE mode), which is also when
+        r_multiple is None.
+        '''
+        if self._stop_loss is None:
+            return None
+        return abs(self._entry_price - self._stop_loss)
+
+    def to_dict(self) -> dict:
+        '''
+        Flatten the trade into one record: what was recorded plus what is derived from it.
+
+        This is the single definition of a trade row — DataFrame export, CSV and any future
+        JSON serialisation all go through it, so they cannot drift apart.
+        '''
+        return {
+            'position_id': self._position_id,
+            'strategy_id': self.strategy_id,
+            'strategy_name': self.strategy_name,
+            'ticker': self._ticker,
+            'side': self._side,
+            'entry_time': self._entry_time,
+            'exit_time': self._exit_time,
+            'entry_price': self._entry_price,
+            'exit_price': self._exit_price,
+            'quantity': self._quantity,
+            'stop_loss': self._stop_loss,
+            'take_profit': self._take_profit,
+            'risk_points': self.risk_points,
+            'pnl': self.pnl,
+            'r_multiple': self.r_multiple,
+            'return_percent': self.return_percent,
+            'risk_reward_ratio': self.risk_reward_ratio,
+            'exit_reason': self._exit_reason,
+            'is_winner': self.is_winner,
+        }
+
+
     @property
     def pnl(self) -> float:
         '''

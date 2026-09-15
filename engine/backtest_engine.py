@@ -160,6 +160,88 @@ class BacktestEngine:
             return completed_trades_by_strategy
         
     
+    TRADE_COLUMNS = [
+        'position_id', 'strategy_id', 'strategy_name', 'ticker', 'side',
+        'entry_time', 'exit_time', 'entry_date', 'duration_min',
+        'entry_price', 'exit_price', 'quantity',
+        'stop_loss', 'take_profit', 'risk_points',
+        'pnl', 'r_multiple', 'return_percent', 'risk_reward_ratio',
+        'exit_reason', 'is_winner',
+    ]
+
+    def trades_dataframe(self) -> 'pd.DataFrame':
+        """
+        Return every completed trade as one row, sorted by entry time.
+
+        This is the hand-off point between running a backtest and analysing one: equity
+        simulation, Monte Carlo and any per-day filtering read this frame rather than walking
+        Trade objects. Timestamps are parsed to tz-aware datetimes, and `entry_date` is the
+        exchange-local date of the entry, which is what day-level grouping and news-day filters
+        key on.
+
+        `r_multiple`, `risk_reward_ratio` and `risk_points` are NaN for trades that carried no
+        stop (CONDITION_CLOSE mode) — that is by design, not missing data.
+
+        Returns:
+            DataFrame with TRADE_COLUMNS. Empty (but with those columns) if nothing traded,
+            so downstream code can rely on the shape.
+        """
+        import pandas as pd
+
+        if not self.completed_trades:
+            logger.info('No completed trades to export.')
+            return pd.DataFrame(columns=self.TRADE_COLUMNS)
+
+        df = pd.DataFrame([trade.to_dict() for trade in self.completed_trades])
+
+        for column in ('entry_time', 'exit_time'):
+            df[column] = pd.to_datetime(df[column], format='ISO8601', utc=True)
+
+        # Reporting is done in exchange-local terms. The recorded offset varies across a DST
+        # change, so each timestamp keeps its own — converting the column to one fixed offset
+        # would shift every winter trade by an hour and move late-night entries onto the wrong
+        # calendar date, which is exactly what entry_date and news-day filters key on.
+        df['entry_date'] = self._local_dates(df['entry_time'])
+        df['duration_min'] = (df['exit_time'] - df['entry_time']).dt.total_seconds() / 60
+
+        return df.sort_values('entry_time').reset_index(drop=True)[self.TRADE_COLUMNS]
+
+    def _local_dates(self, utc_times: 'pd.Series') -> list:
+        """
+        Exchange-local calendar date of each timestamp, honouring the offset it was recorded with.
+
+        Each trade's ISO string carries the offset in force at that moment, so EST and EDT trades
+        resolve correctly; a single tz_convert could not, because a fixed offset does not know
+        about the DST change.
+        """
+        from datetime import datetime as _datetime
+
+        dates = []
+        for trade, utc_time in zip(self.completed_trades, utc_times):
+            stamp = trade.entry_time
+            try:
+                dates.append(_datetime.fromisoformat(stamp).date() if stamp else utc_time.date())
+            except ValueError:
+                dates.append(utc_time.date())
+        return dates
+
+    def export_trades(self, file_path: str) -> 'pd.DataFrame':
+        """
+        Write the trades DataFrame to CSV and return it.
+
+        Args:
+            file_path: Destination path, e.g. 'out/trades.csv'.
+        """
+        from pathlib import Path
+
+        df = self.trades_dataframe()
+        destination = Path(file_path)
+        if destination.parent != Path('.'):
+            destination.parent.mkdir(parents=True, exist_ok=True)
+        df.to_csv(destination, index=False)
+        logger.info(f'Exported {len(df)} trades to {destination}')
+        return df
+
     def process_tick(self, ticker: str, price: float, side: str, tick_time: Optional[str] = None) -> list:
         """
         Process a single tick against all open positions for a given ticker.
