@@ -1,3 +1,4 @@
+import random
 from typing import List
 from datetime import datetime
 from typing import Optional
@@ -40,9 +41,27 @@ class BacktestEngine:
     Updated on 23.02.2026 (added this module-level docstring)
     '''
     
-    def __init__(self):
+    def __init__(self, conflict_tp_ratio: float = 0.0, conflict_seed: Optional[int] = 42):
+        """
+        Args:
+            conflict_tp_ratio: Share (0.0-1.0) of conflicted bars — those spanning both the stop
+                and the target — to count as targets instead of stops. 0.0, the default, keeps
+                the conservative stop-first rule. Only affects bar-resolved runs; tick data
+                decides these by chronology and never consults it.
+            conflict_seed: Seed for that draw, so a run is reproducible and parameter changes can
+                be compared without sampling noise. Pass None for an unseeded draw; vary the seed
+                deliberately to generate scenarios.
+        """
+        if not 0.0 <= conflict_tp_ratio <= 1.0:
+            raise ValueError(f'conflict_tp_ratio must be between 0.0 and 1.0, got {conflict_tp_ratio}')
+
         self.position_manager = PositionManager()
         self.completed_trades: List[Trade] = []
+        self.conflict_tp_ratio = conflict_tp_ratio
+        self.conflict_seed = conflict_seed
+        self.conflicted_bars = 0
+        self.conflicts_given_target = 0
+        self._conflict_rng = random.Random(conflict_seed)
         self._win_rate = 0
         self._total_pnl = 0
         
@@ -166,7 +185,7 @@ class BacktestEngine:
         'entry_price', 'exit_price', 'quantity',
         'stop_loss', 'take_profit', 'risk_points',
         'pnl', 'r_multiple', 'return_percent', 'risk_reward_ratio',
-        'exit_reason', 'is_winner',
+        'exit_reason', 'is_winner', 'was_conflicted',
     ]
 
     def trades_dataframe(self) -> 'pd.DataFrame':
@@ -309,6 +328,106 @@ class BacktestEngine:
             self.completed_trades.append(trade)
 
         return newly_closed
+
+    def process_bar(self, ticker: str, high: float, low: float, bar_time: Optional[str] = None) -> List[Trade]:
+        """
+        Resolve open positions against one bar, filling at the level rather than at a bar price.
+
+        The bar-data counterpart of process_tick. A position that the bar resolves exits at its
+        own stop or target, because that is the price the resting order would have been filled
+        at; the bar's high and low only say whether the level was reached. Stop-first applies
+        when a bar spans both — see Position.should_close_bar.
+
+        Args:
+            ticker: Instrument symbol.
+            high: Bar high.
+            low: Bar low.
+            bar_time: Timestamp of the bar, used as exit_time on the trade.
+
+        Returns:
+            List of newly closed Trade objects (empty if none closed).
+        """
+        newly_closed: List[Trade] = []
+        triggered = []
+
+        for position in list(self.position_manager.positions):
+            if position.ticker != ticker:
+                continue
+            resolved, reason, conflicted = position.bar_outcome(high, low)
+            if not resolved:
+                continue
+
+            if conflicted:
+                self.conflicted_bars += 1
+                if self._resolve_conflict_as_target():
+                    self.conflicts_given_target += 1
+                    reason = reason.replace('SL', 'TP')
+
+            triggered.append((position, reason, conflicted))
+
+        for position, exit_reason, conflicted in triggered:
+            self.position_manager.remove_position(position)
+            exit_price = position.stop_loss if 'SL' in exit_reason else position.take_profit
+            trade = Trade(
+                position.position_id,
+                position.ticker,
+                position.side,
+                position.entry_price,
+                exit_price,
+                position.quantity,
+                stop_loss=position.stop_loss,
+                take_profit=position.take_profit,
+                exit_reason=exit_reason,
+                strategy_id=position.strategy_id,
+                strategy_name=position.strategy_name,
+                entry_time=position.open_time,
+                exit_time=bar_time,
+            )
+            # Flagged on the trade so trades_dataframe can report which results rest on an
+            # assumption rather than on an unambiguous bar.
+            trade.was_conflicted = conflicted
+            logger.info(
+                f'@Strategy {position.strategy_id}, {position.strategy_name} || '
+                f'Position {trade.position_id} @ {position.ticker} closed at {exit_price} '
+                f'(bar {low}-{high}) as {exit_reason}'
+                f'{" [CONFLICTED BAR]" if conflicted else ""}'
+            )
+            newly_closed.append(trade)
+            self.completed_trades.append(trade)
+
+        return newly_closed
+
+    def _resolve_conflict_as_target(self) -> bool:
+        """
+        Decide whether one conflicted bar counts as a target instead of a stop.
+
+        Off by default: a bar spanning both levels resolves as the stop, which is the
+        conservative reading and keeps results comparable with the original research. Turning it
+        on trades that conservatism for an assumption about a distribution nobody observed —
+        note that within a bar the order is not a coin flip, since an entry taken on the way
+        toward the stop reaches the nearer level first, so a ratio of 0.5 is not a neutral
+        choice. Treat it as a sensitivity knob, not a correction.
+        """
+        if self.conflict_tp_ratio <= 0:
+            return False
+        return self._conflict_rng.random() < self.conflict_tp_ratio
+
+    def conflict_report(self) -> dict:
+        """
+        Counts of bars that could not decide between stop and target on their own.
+
+        Returns:
+            Dict with the number of conflicted bars, how many were counted as targets, and the
+            configured ratio — the raw material for judging how much a bar-resolved result
+            depends on the stop-first assumption.
+        """
+        return {
+            'conflicted_bars': self.conflicted_bars,
+            'counted_as_target': self.conflicts_given_target,
+            'counted_as_stop': self.conflicted_bars - self.conflicts_given_target,
+            'conflict_tp_ratio': self.conflict_tp_ratio,
+            'conflict_seed': self.conflict_seed,
+        }
 
     def force_close_all(self, ticker: str, strategy_id: str, price: float, candle_time: Optional[str] = None) -> None:
         '''Force close all open positions on a given ticker'''

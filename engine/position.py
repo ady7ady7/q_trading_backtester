@@ -117,6 +117,53 @@ class Position:
 
         return (False, 'Still open')
 
+    def bar_outcome(self, high: float, low: float) -> Tuple[bool, str, bool]:
+        '''
+        Resolve SL/TP against a whole bar, reporting whether the bar was ambiguous.
+
+        A bar says which extremes price reached, not the order it reached them in. A bar that
+        spans both the stop and the target is therefore genuinely undecidable from bar data —
+        this method flags it and defaults to the stop, the conservative reading the original
+        research used. The caller may override that for a share of conflicts; see
+        BacktestEngine.process_bar.
+
+        Args:
+            high: Bar high.
+            low: Bar low.
+
+        Returns:
+            (resolved, reason, conflicted). `conflicted` is True only when both levels fell
+            inside the bar, which is exactly the population worth counting.
+        '''
+        if high < 0 or low < 0 or high < low:
+            print('Incorrect bar: need high >= low >= 0')
+            return (False, 'Still open', False)
+        if self.side != 'BUY' and self.side != 'SELL':
+            print('Incorrect side, it should be either BUY or SELL (case insensitive)')
+            return (False, 'Still open', False)
+
+        if self.side == 'BUY':
+            hit_stop = self.stop_loss is not None and low <= self.stop_loss
+            hit_target = self.take_profit is not None and high >= self.take_profit
+            stop_reason, target_reason = 'Buy SL hit', 'Buy TP hit'
+        else:
+            hit_stop = self.stop_loss is not None and high >= self.stop_loss
+            hit_target = self.take_profit is not None and low <= self.take_profit
+            stop_reason, target_reason = 'Sell SL hit', 'Sell TP hit'
+
+        if hit_stop and hit_target:
+            return (True, stop_reason, True)
+        if hit_stop:
+            return (True, stop_reason, False)
+        if hit_target:
+            return (True, target_reason, False)
+        return (False, 'Still open', False)
+
+    def should_close_bar(self, high: float, low: float) -> Tuple[bool, str]:
+        '''Stop-first bar check without the conflict flag. See bar_outcome for the details.'''
+        resolved, reason, _ = self.bar_outcome(high, low)
+        return (resolved, reason)
+
     @classmethod
     def calculate_position_size(cls,
                                 account_balance: float,

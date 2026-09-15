@@ -27,3 +27,8 @@ Thumbs.db
 
 .env
 nq_trades_data.dbn.zst
+# Backtest output
+out/
+
+# Stray copy; the real calendar lives in data/news_days.csv
+/news_days.csv

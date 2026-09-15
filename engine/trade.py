@@ -53,7 +53,12 @@ class Trade:
         else:
             self._exit_reason = ''
 
-        #Properties - is_winner + pnl + return_percent
+        # True only when a bar-resolved exit came from a bar spanning both the stop and the target,
+    # so the result rests on an assumption. Tick-resolved trades are decided by chronology and
+    # leave it False.
+        self.was_conflicted: bool = False
+
+    #Properties - is_winner + pnl + return_percent
         self.__r_multiple: Optional[float] = None
         self.__pnl: Optional[float] = None
         self.__is_winner: Optional[bool] = None
@@ -185,6 +190,7 @@ class Trade:
             'risk_reward_ratio': self.risk_reward_ratio,
             'exit_reason': self._exit_reason,
             'is_winner': self.is_winner,
+            'was_conflicted': self.was_conflicted,
         }
 
 

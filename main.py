@@ -18,12 +18,13 @@ from typing import Literal
 from engine.backtest_engine import BacktestEngine
 from data.data_loader import DataLoader
 from data.tick_data_loader import TickDataLoader
+from data.news_calendar import NewsCalendar
 from strategies.vwap_strategy import VwapStrategy
 from strategies.lpp_strategy import LPPStrategy
 from strategies.bucket_strategy import BucketStrategy
 from strategies.ema_regime_strategy import EmaRegimeStrategy
 
-BACKTEST_MODE = Literal['SL_TP', 'CONDITION_CLOSE', 'TICK_DRIVEN']
+BACKTEST_MODE = Literal['SL_TP', 'CONDITION_CLOSE', 'TICK_DRIVEN', 'BAR_DRIVEN']
 
 def setup_logging():
     logger = logging.getLogger() #root logger, not __main__
@@ -95,9 +96,16 @@ def _run_tick_driven(
             # across the weekend gap that means a fill at a price the market never traded.
             strategy.reset_episode('new session')
 
-            # Ticks are grouped under the m5 bar they belong to, so a bar's state is applied only
-            # to the ticks that follow its close. Tick stamps are nanosecond and bar stamps are
-            # coarser, so both are compared at nanosecond resolution.
+            # News days block new entries only; a position already open is still walked to its
+            # stop, target or session exit rather than left hanging.
+            tradable_day = strategy.day_is_tradable(current_date)
+
+            # A tick may only act on bars that have already closed. Bars are labelled by the
+            # time they OPEN, so the bar labelled 10:05 spans [10:05, 10:10) and is complete
+            # only at 10:10: the newest bar a tick at time T may use is the one labelled
+            # T - 5min. searchsorted on the open labels puts a tick inside bar k-1, so the bar
+            # that governs it is k-2 — see the pairing below. Tick stamps are nanosecond and
+            # bar stamps coarser, so both are compared at nanosecond resolution.
             tick_times = day_ticks['datetime'].astype('datetime64[ns, UTC]')
             bar_edges = bars.index.tz_convert('UTC').as_unit('ns')
             slots = bar_edges.searchsorted(tick_times, side='left')
@@ -113,8 +121,10 @@ def _run_tick_driven(
                     )
                     open_position = None
 
-                # Ticks that arrived after this bar closed and before the next one closes.
-                following_ticks = day_ticks[slots == slot + 1]
+                # Ticks that arrived after this bar closed and before the next one closes. This
+                # bar spans [label, label+5min), so those ticks sit in the *next* bar's span,
+                # which searchsorted numbered slot+2.
+                following_ticks = day_ticks[slots == slot + 2]
                 if following_ticks.empty:
                     continue
 
@@ -128,6 +138,9 @@ def _run_tick_driven(
                             tick_time=tick.datetime.isoformat(),
                         ):
                             open_position = None
+                        continue
+
+                    if not tradable_day:
                         continue
 
                     if not strategy.entry_tick_matches(tick.price):
@@ -184,11 +197,135 @@ def _run_tick_driven(
     return backtest_engine
 
 
+def _run_bar_driven(strategies: list, backtest_engine: BacktestEngine) -> BacktestEngine:
+    """
+    Candle-only counterpart of _run_tick_driven, for tapes where no tick data exists.
+
+    Same episode logic, same one-position-at-a-time discipline; the difference is resolution.
+    Within a bar the order of events is unknown, so two conservative conventions apply:
+
+      - a bar that spans both the stop and the target resolves as the stop (stop-first), the
+        reading the original research used, so results stay comparable with its tables
+      - an entry and its stop inside the same bar is therefore a loss, even though ticks might
+        have shown the target first
+
+    Bars come from strategy.bars, which prepare() has already built, so this works with either
+    OHLC schema in the repo — the Dukascopy 'timestamp' export as well as the EOBI
+    'candle_open' one — without a conversion layer.
+
+    The strategy must provide the same interface _run_tick_driven expects, minus the tick-level
+    hooks: bars_for_date, on_bar_close, entry_side, entry_tick_matches, fill_allowed_at,
+    mark_filled, mark_spent, reset_episode, and episode / eod_exit / close_on_block_end.
+    """
+    for strategy in strategies:
+        open_position = None
+
+        for current_date in sorted({stamp.date() for stamp in strategy.bars.index}):
+            bars = strategy.bars_for_date(current_date)
+            if bars.empty:
+                continue
+
+            # A resting order dies with the session that armed it, exactly as in the tick runner.
+            strategy.reset_episode('new session')
+            tradable_day = strategy.day_is_tradable(current_date)
+
+            # A bar is only usable once it has closed, so state comes from bar k while execution
+            # happens on bar k+1. Acting on the same bar that produced the state would read its
+            # high and low — including what price did before the level existed — and with a
+            # target on the extreme that books wins off the bar's own high.
+            previous = None
+            for bar_time, bar in bars.iterrows():
+                if previous is not None:
+                    prev_time, prev_bar = previous
+                    if strategy.on_bar_close(prev_time, prev_bar, open_position is not None) == 'BLOCK_END' \
+                            and strategy.close_on_block_end:
+                        backtest_engine.force_close_all(
+                            strategy.ticker, strategy.strategy_id,
+                            price=prev_bar['close'], candle_time=prev_time.isoformat(),
+                        )
+                        open_position = None
+                previous = (bar_time, bar)
+
+                if strategy.eod_exit is not None and bar_time.time() > strategy.eod_exit:
+                    if open_position is not None:
+                        backtest_engine.force_close_all(
+                            strategy.ticker, strategy.strategy_id,
+                            price=bar['open'], candle_time=bar_time.isoformat(),
+                        )
+                        open_position = None
+                        strategy.reset_episode('EOD exit')
+                    continue
+
+                if open_position is not None:
+                    if backtest_engine.process_bar(
+                        strategy.ticker, bar['high'], bar['low'], bar_time=bar_time.isoformat(),
+                    ):
+                        open_position = None
+                    continue
+
+                episode = strategy.episode
+                if episode is None:
+                    continue
+
+                # The bar reached the level if its extreme on the entry side traded through it.
+                # That extreme is the price passed to the strategy, so the one-shot rule sees a
+                # real touch rather than the level compared against itself.
+                if not tradable_day:
+                    continue
+
+                touch = bar['low'] if episode.direction == 1 else bar['high']
+                if not strategy.entry_tick_matches(touch):
+                    continue
+
+                if not strategy.fill_allowed_at(bar_time):
+                    strategy.mark_spent()
+                    continue
+
+                # A bar that opened beyond the level never offered the level itself, so the fill
+                # takes the open; stop and target move with it to keep the configured risk.
+                fill_price = (min(episode.entry, bar['open']) if episode.direction == 1
+                              else max(episode.entry, bar['open']))
+                slippage = fill_price - episode.entry
+                open_position = backtest_engine.open_position(
+                    strategy.ticker,
+                    strategy.entry_side(),
+                    entry=fill_price,
+                    quantity=1,
+                    stop_loss=episode.stop + slippage,
+                    take_profit=episode.target + slippage,
+                    strategy_id=strategy.strategy_id,
+                    strategy_name=strategy.get_name(),
+                    open_time=bar_time.isoformat(),
+                )
+                strategy.mark_filled()
+
+                # The same bar can resolve the trade, because the levels were already fixed
+                # before it opened — stop-first if it spans both. This is the 12% of entries
+                # where tick data would decide by chronology and bars cannot.
+                if backtest_engine.process_bar(
+                    strategy.ticker, bar['high'], bar['low'], bar_time=bar_time.isoformat(),
+                ):
+                    open_position = None
+
+            if open_position is not None:
+                last_time, last_bar = bars.index[-1], bars.iloc[-1]
+                backtest_engine.force_close_all(
+                    strategy.ticker, strategy.strategy_id,
+                    price=last_bar['close'], candle_time=last_time.isoformat(),
+                )
+                open_position = None
+                strategy.reset_episode('end of day')
+
+    return backtest_engine
+
+
 def run_backtest(
     df: pd.DataFrame,
     strategies: list,
     tick_loader: TickDataLoader,
     mode: BACKTEST_MODE = 'CONDITION_CLOSE',
+    conflict_tp_ratio: float = 0.0,
+    conflict_seed: int = 42,
 ) -> BacktestEngine:
     """
     Run a backtest over all strategies against the provided OHLC and tick data.
@@ -204,8 +341,16 @@ def run_backtest(
               'TICK_DRIVEN' — bar-and-tick interleaved: the strategy manages its own state on
               each closed m5 bar and rests orders that ticks resolve. Allows many positions per
               day, one at a time. See _run_tick_driven.
+              'BAR_DRIVEN' — the same episode logic resolved on bars alone, stop-first when a bar
+              spans both levels. For tapes with no ticks; tick_loader is unused. See
+              _run_bar_driven.
+        conflict_tp_ratio: BAR_DRIVEN only. Share (0.0-1.0) of bars that span both the stop and
+              the target to count as targets instead of stops. 0.0 keeps the conservative
+              stop-first rule; higher values test how much a result depends on it. Bars that
+              conflict are counted either way — see BacktestEngine.conflict_report().
+        conflict_seed: Seed for that draw, so runs stay reproducible.
     """
-    backtest_engine = BacktestEngine()
+    backtest_engine = BacktestEngine(conflict_tp_ratio=conflict_tp_ratio, conflict_seed=conflict_seed)
     current_positions = {strategy: None for strategy in strategies}
     traded_today = {strategy: None for strategy in strategies}
 
@@ -214,6 +359,9 @@ def run_backtest(
 
     if mode == 'TICK_DRIVEN':
         return _run_tick_driven(df, strategies, tick_loader, backtest_engine)
+
+    if mode == 'BAR_DRIVEN':
+        return _run_bar_driven(strategies, backtest_engine)
 
     dates = sorted(df['candle_open'].apply(lambda x: datetime.fromisoformat(x).date()).unique())
 
@@ -332,6 +480,10 @@ if __name__ == '__main__':
 
     setup_logging()
 
+
+
+#LPP STRAT BELOW W/ TICK EOBI
+
     # # --- FDAX ---
     # fdax_data = DataLoader('data/FDAX_M1_OHLC.csv').load_data()
     # fdax_tick_loader = TickDataLoader(
@@ -349,7 +501,11 @@ if __name__ == '__main__':
     # print(fdax_engine)
     # fdax_engine.strategy_report()
 
-    # --- NQ ---
+
+
+
+#TICK EOBI SECTION BELOW
+'''    # --- NQ ---
     nq_data = DataLoader('data/NQ_M1_OHLC.csv').load_data()
 
     # --- NQ, EMA band regime (TICK_DRIVEN: many trades a day, one position at a time) ---
@@ -370,82 +526,93 @@ if __name__ == '__main__':
     # target is one ATR back — which lands exactly on the extreme, the deepest target §5.2 allows.
     regime_strategies = [
         
-        EmaRegimeStrategy('NQ', side='SELL', entry_atr=1.5, stop_atr=1, target_atr=1.5,
+        EmaRegimeStrategy('NQ', side='SELL', entry_atr=5, stop_atr=3, target_atr=7,
                           entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
-                          name='EMA-Regime NQ SELL EU 03-05 entry 1.5, st1full kaganiec 9'),
+                          name='EMA-Regime NQ SELL EU 03-05 entry 5, st3-7 kaganiec 9'),
         
         
-        EmaRegimeStrategy('NQ', side='SELL', entry_atr=3, stop_atr=2, target_atr=3,
+        EmaRegimeStrategy('NQ', side='BUY', entry_atr=5, stop_atr=3, target_atr=7,
                           entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
-                          name='EMA-Regime NQ SELL EU 03-05 entry 3, st2-3 kaganiec 9'),
+                          name='EMA-Regime NQ BUY EU 03-05 entry 5, st3-7 kaganiec 9'),
         
         
-        EmaRegimeStrategy('NQ', side='SELL', entry_atr=4, stop_atr=2, target_atr=2,
+        
+        
+        EmaRegimeStrategy('NQ', side='SELL', entry_atr=5, stop_atr=3, target_atr=7,
                     entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
-                    name='EMA-Regime NQ SELL RTH 10-12 entry 4, st2-2 kaganiec 16'),
+                    name='EMA-Regime NQ SELL RTH 10-12 entry 1, st3-7 kaganiec 16'),
         
-        EmaRegimeStrategy('NQ', side='SELL', entry_atr=5, stop_atr=2, target_atr=3,
+        EmaRegimeStrategy('NQ', side='BUY', entry_atr=5, stop_atr=3, target_atr=7,
                     entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
-                    name='EMA-Regime NQ SELL RTH 10-12 entry 5, st2-3 kaganiec 16'),
+                    name='EMA-Regime NQ BUY RTH 10-12 entry 1, st3-7 kaganiec 16'),
         
+    
         
-        #'''Poniższe testowane 14.09 na wrześniu 2025 - kwietniu 2026 tick DB'''
-        EmaRegimeStrategy('NQ', side='BUY', entry_atr=2.0, stop_atr=1.0, target_atr=1.0,
-                          entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
-                          name='EMA-Regime NQ BUY EU 03-05 entry 2, st11 kaganiec 9'),
-        
-        
-        
-        # EmaRegimeStrategy('NQ', side='BUY', entry_atr=2.0, stop_atr=1.0, target_atr=1.0,
-        #                   entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
-        #                   name='EMA-Regime NQ BUY RTH 10-12 entry 2, st11'),
-        
-        
-        EmaRegimeStrategy('NQ', side='BUY', entry_atr=2.0, stop_atr=1.0, target_atr=2.0,
-                          entry_window=(time(3, 0), time(5, 0)), eod_exit=time(16, 0),
-                          name='EMA-Regime NQ BUY EU 03-05 entry 2, st1full kaganiec 9'),
-        # EmaRegimeStrategy('NQ', side='BUY', entry_atr=2.0, stop_atr=1.0, target_atr=2.0,
-        #                   entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
-        #                   name='EMA-Regime NQ BUY RTH 10-12 entry 2, st1full'),
-        
-        
-        # EmaRegimeStrategy('NQ', side='BUY', entry_atr=1.5, stop_atr=1.0, target_atr=1.5,
-        #                   entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
-        #                   name='EMA-Regime NQ BUY RTH 10-12 entry 1.5, st1full'),
-        EmaRegimeStrategy('NQ', side='BUY', entry_atr=1.5, stop_atr=1.0, target_atr=1.5,
-                          entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
-                          name='EMA-Regime NQ BUY EU 03-05 entry 1.5, st1full kaganiec 9'),
-        
-        
-        # EmaRegimeStrategy('NQ', side='BUY', entry_atr=1.25, stop_atr=0.5, target_atr=1.25,
-        #                   entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
-        #                   name='EMA-Regime NQ BUY RTH 10-12 entry 1.25, st0.5 full'),
-        EmaRegimeStrategy('NQ', side='BUY', entry_atr=1.5, stop_atr=0.5, target_atr=1.5,
-                          entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
-                          name='EMA-Regime NQ BUY EU 03-05 entry 1.5, st0.5 full kaganiec 9'),
-        
-        
-        
-        # EmaRegimeStrategy('NQ', side='SELL', entry_atr=1.25, stop_atr=0.5, target_atr=1.25,
-        #                   entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
-        #                   name='EMA-Regime NQ SELL RTH 10-12 entry 1.25, st0.5 full'),
-        
-        
-
-        
-        # Both windows carry a similar mix of blocks (bull ~42%, bear ~27%), so neither is
-        # one-directional by nature. Add these to cover the short side of the same two windows:
-        EmaRegimeStrategy('NQ', side='SELL', entry_atr=1.0, stop_atr=1.0, target_atr=1.0,
-                          entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
-                          name='EMA-Regime NQ SELL EU 03-05 entry 1 st11 kaganiec 9'),
-        # EmaRegimeStrategy('NQ', side='SELL', entry_atr=1.0, stop_atr=1.0, target_atr=1.0,
-        #                   entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
-        #                   name='EMA-Regime NQ SELL RTH 10-12'),
     ]
     regime_engine = run_backtest(nq_data, regime_strategies, nq_tick_loader, mode='TICK_DRIVEN')
     print(regime_engine)
-    regime_engine.strategy_report()
+    regime_engine.strategy_report()'''
 
+
+
+
+    
+    # NAS100 CFD (Dukascopy m5), no ticks
+    
+cfd_data = DataLoader('data/NQ_M5_OHLC.csv').load_data()   # timestamp,open,high,low,close,volume
+
+# News filter: pass this to any strategy below. Without it every day trades.
+news = NewsCalendar('data/news_days.csv')                  # events=('CPI','NFP','FOMC') to narrow
+news.load()
+
+cfd_strategies = [
+EmaRegimeStrategy('NAS100', side='SELL', entry_atr=1, stop_atr=1, target_atr=1,
+                entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
+                news_calendar=news,          # omit to trade every day
+                trade_news_days=False,       # True = trade news days instead of skipping them
+                name='CFD SELL EU 03-05 e1 st11'),
+EmaRegimeStrategy('NAS100', side='BUY', entry_atr=2, stop_atr=1, target_atr=1,
+                entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
+                name='CFD BUY EU 03-05 e2 st11'),
+
+EmaRegimeStrategy('NAS100', side='SELL', entry_atr=3, stop_atr=2, target_atr=3,
+                entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
+                name='CFD SELL EU 03-05 e3 st23'),
+EmaRegimeStrategy('NAS100', side='BUY', entry_atr=2, stop_atr=1, target_atr=2,
+                entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
+                name='CFD BUY EU 03-05 e2 st12'),
+
+
+
+
+EmaRegimeStrategy('NAS100', side='SELL', entry_atr=2.5, stop_atr=0.5, target_atr=1,
+                entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
+                name='CFD SELL RTH 10-12 e2.5 st0.5-1'),
+EmaRegimeStrategy('NAS100', side='BUY', entry_atr=1.5, stop_atr=1, target_atr=1.5,
+                entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
+                name='CFD BUY RTH 10-12 e1.5 st1-1.5'),
+
+EmaRegimeStrategy('NAS100', side='SELL', entry_atr=4, stop_atr=0.5, target_atr=0.75,
+                entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
+                name='CFD SELL RTH 10-12 e4 st0.5-0.75'),
+EmaRegimeStrategy('NAS100', side='BUY', entry_atr=2, stop_atr=1, target_atr=2,
+                entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
+                name='CFD BUY RTH 10-12 e2 st12'),
+]
+
+# tick_loader is unused in BAR_DRIVEN, hence None.
+# conflict_tp_ratio: share of bars spanning BOTH stop and target to count as target (0.0 = stop-first).
+cfd_engine = run_backtest(cfd_data, cfd_strategies, None, mode='BAR_DRIVEN', conflict_tp_ratio=0.0)
+print(cfd_engine)
+cfd_engine.strategy_report()
+print(cfd_engine.conflict_report())   # {'conflicted_bars': n, 'counted_as_target': n, ...}
+cfd_engine.export_trades('out/cfd_trades.csv')
+
+
+
+    
+    #BUCKET STRATEGY
+    
     # nq_strategies = [
     #     # LPPStrategy('NQ', 'SELL', 'LS2_LS1_025', 'LS2_LS1_050', 'LS3',
     #     #             premarket_start=time(9, 30), premarket_end=time(10, 30),
