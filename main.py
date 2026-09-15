@@ -573,13 +573,16 @@ EmaRegimeStrategy('NAS100', side='SELL', entry_atr=1, stop_atr=1, target_atr=1,
                 name='CFD SELL EU 03-05 e1 st11'),
 EmaRegimeStrategy('NAS100', side='BUY', entry_atr=2, stop_atr=1, target_atr=1,
                 entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
+                news_calendar=news, trade_news_days=False,
                 name='CFD BUY EU 03-05 e2 st11'),
 
 EmaRegimeStrategy('NAS100', side='SELL', entry_atr=3, stop_atr=2, target_atr=3,
                 entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
+                news_calendar=news, trade_news_days=False,
                 name='CFD SELL EU 03-05 e3 st23'),
 EmaRegimeStrategy('NAS100', side='BUY', entry_atr=2, stop_atr=1, target_atr=2,
                 entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
+                news_calendar=news, trade_news_days=False,
                 name='CFD BUY EU 03-05 e2 st12'),
 
 
@@ -587,16 +590,20 @@ EmaRegimeStrategy('NAS100', side='BUY', entry_atr=2, stop_atr=1, target_atr=2,
 
 EmaRegimeStrategy('NAS100', side='SELL', entry_atr=2.5, stop_atr=0.5, target_atr=1,
                 entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
+                news_calendar=news, trade_news_days=False,
                 name='CFD SELL RTH 10-12 e2.5 st0.5-1'),
 EmaRegimeStrategy('NAS100', side='BUY', entry_atr=1.5, stop_atr=1, target_atr=1.5,
                 entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
+                news_calendar=news, trade_news_days=False,
                 name='CFD BUY RTH 10-12 e1.5 st1-1.5'),
 
 EmaRegimeStrategy('NAS100', side='SELL', entry_atr=4, stop_atr=0.5, target_atr=0.75,
                 entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
+                news_calendar=news, trade_news_days=False,
                 name='CFD SELL RTH 10-12 e4 st0.5-0.75'),
 EmaRegimeStrategy('NAS100', side='BUY', entry_atr=2, stop_atr=1, target_atr=2,
                 entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
+                news_calendar=news, trade_news_days=False,
                 name='CFD BUY RTH 10-12 e2 st12'),
 ]
 
