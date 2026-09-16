@@ -20,6 +20,7 @@ from data.data_loader import DataLoader
 from data.tick_data_loader import TickDataLoader
 from data.news_calendar import NewsCalendar
 from analysis.equity import EquitySimulator
+from analysis.monte_carlo import MonteCarlo
 from strategies.vwap_strategy import VwapStrategy
 from strategies.lpp_strategy import LPPStrategy
 from strategies.bucket_strategy import BucketStrategy
@@ -633,6 +634,10 @@ equity = EquitySimulator('out/cfd_trades.csv', r_value_usd=100, risk_per_trade=1
                          max_open_risk=3.0, starting_equity=10_000)
 equity.report(log_to='out/backtest_log.csv', log_md='out/backtest_log.md',   # csv to query, md to read
               label='cfd 8 strats cap3')
+
+# Monte Carlo picks its resampling method from the dependence it measures; pass method= to force
+# one ('shuffle' assumes independent trades and understates drawdown when they cluster).
+MonteCarlo(equity, r_value_usd=100, starting_equity=10_000, simulations=5_000).report()
                                       # curve / monthly_returns() / by_strategy() for the detail
 
 
