@@ -366,14 +366,111 @@ class EquitySimulator:
         logger.info(f'Logged run to {destination} (now {len(combined)} runs).')
         return new_row
 
-    def report(self, log_to: Optional[str] = None, label: str = '', notes: str = '') -> None:
+    def log_markdown(
+        self,
+        file_path: str = 'out/backtest_log.md',
+        label: str = '',
+        notes: str = '',
+    ) -> str:
+        """
+        Append this run to a human-readable log, newest run last.
+
+        The CSV log is for querying across runs; this one is for reading a single run — the
+        headline numbers, then every strategy's contribution, then the yearly PnL, as Markdown
+        tables. Both can be written from the same simulation.
+
+        Args:
+            file_path: Markdown file to append to; created with a title if absent.
+            label: Heading for this run's section.
+            notes: Free text placed under the heading.
+
+        Returns:
+            The Markdown section that was appended.
+        """
+        stats = self.metrics()
+        if not stats:
+            logger.warning('Nothing simulated, so nothing logged.')
+            return ''
+
+        risk = self.risk_per_trade
+        risk_text = (', '.join(f'{k}={v}' for k, v in risk.items()) if isinstance(risk, dict)
+                     else f'{risk}R per trade')
+
+        lines = [
+            f"## {label or 'Run'} — {pd.Timestamp.now():%Y-%m-%d %H:%M}",
+            '',
+        ]
+        if notes:
+            lines += [f'_{notes}_', '']
+
+        lines += [
+            f"**Setup** — 1R = ${self.r_value_usd:,.0f} · start ${self.starting_equity:,.0f} · "
+            f"cap {self.max_open_risk}R · risk: {risk_text}",
+            f"**Trades** — {self.source or 'in-memory frame'} · "
+            f"{self.curve.index.min().date()} to {self.curve.index.max().date()} "
+            f"({stats['years']:.1f} years)",
+            '',
+            '| Metric | Value | Metric | Value |',
+            '|---|---|---|---|',
+            f"| Trades | {stats['trades']:,} | Final equity | **${stats['final_equity_usd']:,.2f}** |",
+            f"| Win rate | {stats['win_rate_pct']:.2f}% | Return | {stats['return_pct']:+.2f}% |",
+            f"| Expectancy | {stats['expectancy_r']:+.4f}R | CAGR | **{stats['cagr_pct']:.2f}%** |",
+            f"| Total R | {stats['total_r']:+,.2f}R | Max drawdown | **{stats['max_drawdown_pct']:.2f}%** "
+            f"(${stats['max_drawdown_usd']:,.0f}) |",
+            f"| Avg win | {stats['avg_win_r']:+.3f}R | Max DD in R | {stats['max_drawdown_r']:.1f}R |",
+            f"| Avg loss | {stats['avg_loss_r']:.3f}R | Longest DD | {stats['longest_drawdown_days']} days |",
+            f"| Profit factor | {stats['profit_factor']:.3f} | Sharpe | {stats['sharpe']:.3f} |",
+            f"| Worst losing streak | {stats['max_consecutive_losses']} | Sortino | {stats['sortino']:.3f} |",
+            f"| Skipped by cap | {stats['skipped_by_risk_cap']:,} | Calmar | {stats['calmar']:.3f} |",
+            '',
+            '### Per strategy',
+            '',
+            '| Strategy | Trades | Total R | Expectancy | Win rate | PnL |',
+            '|---|---:|---:|---:|---:|---:|',
+        ]
+
+        for name, row in self.by_strategy().iterrows():
+            lines.append(
+                f"| {name} | {int(row['trades']):,} | {row['total_r']:+,.2f}R | "
+                f"{row['expectancy_r']:+.3f}R | {row['win_rate_pct']:.1f}% | "
+                f"${row['pnl_usd']:+,.0f} |"
+            )
+
+        yearly = self.curve.groupby(self.curve.index.year).agg(
+            trades=('pnl_r', 'size'), pnl_r=('pnl_r', 'sum'), pnl_usd=('pnl_usd', 'sum'),
+        )
+        lines += ['', '### Per year', '', '| Year | Trades | R | PnL |', '|---|---:|---:|---:|']
+        for year, row in yearly.iterrows():
+            lines.append(f"| {year} | {int(row['trades']):,} | {row['pnl_r']:+.2f}R | "
+                         f"${row['pnl_usd']:+,.0f} |")
+        lines += ['', '---', '']
+
+        section = '\n'.join(lines)
+        destination = Path(file_path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if not destination.exists():
+            destination.write_text('# Backtest log\n\n', encoding='utf-8')
+        with destination.open('a', encoding='utf-8') as handle:
+            handle.write(section + '\n')
+
+        logger.info(f'Appended run to {destination}.')
+        return section
+
+    def report(
+        self,
+        log_to: Optional[str] = None,
+        label: str = '',
+        notes: str = '',
+        log_md: Optional[str] = None,
+    ) -> None:
         """
         Print the metrics, the per-strategy breakdown and yearly PnL.
 
         Args:
             log_to: Also append this run to that CSV, e.g. 'out/backtest_log.csv'.
-            label: Short name for the logged row.
+            label: Short name for the logged row / Markdown heading.
             notes: Free-text note for the logged row.
+            log_md: Also append a readable Markdown section, e.g. 'out/backtest_log.md'.
         """
         stats = self.metrics()
         if not stats:
@@ -413,3 +510,5 @@ class EquitySimulator:
 
         if log_to:
             self.log_run(log_to, label=label, notes=notes)
+        if log_md:
+            self.log_markdown(log_md, label=label, notes=notes)

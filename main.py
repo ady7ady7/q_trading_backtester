@@ -631,7 +631,8 @@ if __name__ == '__main__':
 # risk_per_trade takes a dict keyed by strategy_name for per-strategy weights (0.0 drops one).
 equity = EquitySimulator('out/cfd_trades.csv', r_value_usd=100, risk_per_trade=1.0,
                          max_open_risk=3.0, starting_equity=10_000)
-equity.report(log_to='out/backtest_log.csv', label='cfd 8 strats cap3')   # one row per run
+equity.report(log_to='out/backtest_log.csv', log_md='out/backtest_log.md',   # csv to query, md to read
+              label='cfd 8 strats cap3')
                                       # curve / monthly_returns() / by_strategy() for the detail
 
 
