@@ -635,11 +635,20 @@ equity = EquitySimulator('out/cfd_trades.csv', r_value_usd=100, risk_per_trade=1
 equity.report(log_to='out/backtest_log.csv', log_md='out/backtest_log.md',   # csv to query, md to read
               label='cfd 8 strats cap3')
 
+# The frames behind that report, to look closer or plot:
+# print(equity.curve.tail(20))          # per-trade equity, peak, drawdown_usd, drawdown_pct
+# print(equity.by_strategy())           # per strategy: trades, total_r, expectancy_r, win rate
+# print(equity.monthly_returns())       # per month: trades, pnl_r, pnl_usd
+# equity.curve['equity'].plot()         # needs matplotlib
+
 # Monte Carlo picks its resampling method from the dependence it measures; pass method= to force
 # one ('shuffle' assumes independent trades and understates drawdown when they cluster).
-MonteCarlo(equity, r_value_usd=100, starting_equity=10_000, simulations=5_000).report()
-                                      # curve / monthly_returns() / by_strategy() for the detail
-
+mc = MonteCarlo(equity, r_value_usd=100, starting_equity=10_000, simulations=5_000)
+mc.report()                             # prints everything; returns None
+# print(mc.independence_report())       # which method the data supports, and why
+# print(mc.run('day_bootstrap').head()) # one row per simulated path
+# print(mc.risk_of_ruin())              # chance of falling X% below the starting balance
+# print(mc.drop_best())                 # total without the best trades / best month
 
 
     
