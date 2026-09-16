@@ -557,77 +557,82 @@ if __name__ == '__main__':
 
 
 
+
+#-----------------------------------------------------------------------
     
     # NAS100 CFD (Dukascopy m5), no ticks
     
-cfd_data = DataLoader('data/NQ_M5_OHLC.csv').load_data()   # timestamp,open,high,low,close,volume
+# cfd_data = DataLoader('data/NQ_M5_OHLC.csv').load_data()   # timestamp,open,high,low,close,volume
 
-# News filter: pass this to any strategy below. Without it every day trades.
-news = NewsCalendar('data/news_days.csv')# events=('CPI','NFP','FOMC') to narrow
-news.load()
+# # News filter: pass this to any strategy below. Without it every day trades.
+# news = NewsCalendar('data/news_days.csv')# events=('CPI','NFP','FOMC') to narrow
+# news.load()
 
-cfd_strategies = [
-EmaRegimeStrategy('NAS100', side='SELL', entry_atr=1, stop_atr=1, target_atr=1,
-                entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
-                news_calendar=news,          # omit to trade every day
-                trade_news_days=False,       # True = trade news days instead of skipping them
-                name='CFD SELL EU 03-05 e1 st11'),
-EmaRegimeStrategy('NAS100', side='BUY', entry_atr=2, stop_atr=1, target_atr=1,
-                entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
-                news_calendar=news,          # omit to trade every day
-                trade_news_days=False,       # True = trade news days instead of skipping them
-                name='CFD BUY EU 03-05 e2 st11'),
+# cfd_strategies = [
+# EmaRegimeStrategy('NAS100', side='SELL', entry_atr=1, stop_atr=1, target_atr=1,
+#                 entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
+#                 news_calendar=news,          # omit to trade every day
+#                 trade_news_days=False,       # True = trade news days instead of skipping them
+#                 name='CFD SELL EU 03-05 e1 st11'),
+# EmaRegimeStrategy('NAS100', side='BUY', entry_atr=2, stop_atr=1, target_atr=1,
+#                 entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
+#                 news_calendar=news,          # omit to trade every day
+#                 trade_news_days=False,       # True = trade news days instead of skipping them
+#                 name='CFD BUY EU 03-05 e2 st11'),
 
-EmaRegimeStrategy('NAS100', side='SELL', entry_atr=3, stop_atr=2, target_atr=3,
-                entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
-                news_calendar=news,          # omit to trade every day
-                trade_news_days=False,       # True = trade news days instead of skipping them
-                name='CFD SELL EU 03-05 e3 st23'),
-EmaRegimeStrategy('NAS100', side='BUY', entry_atr=2, stop_atr=1, target_atr=2,
-                entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
-                news_calendar=news,          # omit to trade every day
-                trade_news_days=False,       # True = trade news days instead of skipping them
-                name='CFD BUY EU 03-05 e2 st12'),
-
-
+# EmaRegimeStrategy('NAS100', side='SELL', entry_atr=3, stop_atr=2, target_atr=3,
+#                 entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
+#                 news_calendar=news,          # omit to trade every day
+#                 trade_news_days=False,       # True = trade news days instead of skipping them
+#                 name='CFD SELL EU 03-05 e3 st23'),
+# EmaRegimeStrategy('NAS100', side='BUY', entry_atr=2, stop_atr=1, target_atr=2,
+#                 entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
+#                 news_calendar=news,          # omit to trade every day
+#                 trade_news_days=False,       # True = trade news days instead of skipping them
+#                 name='CFD BUY EU 03-05 e2 st12'),
 
 
-EmaRegimeStrategy('NAS100', side='SELL', entry_atr=2.5, stop_atr=0.5, target_atr=1,
-                entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
-                news_calendar=news,          # omit to trade every day
-                trade_news_days=False,       # True = trade news days instead of skipping them
-                name='CFD SELL RTH 10-12 e2.5 st0.5-1'),
-EmaRegimeStrategy('NAS100', side='BUY', entry_atr=1.5, stop_atr=1, target_atr=1.5,
-                entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
-                news_calendar=news,          # omit to trade every day
-                trade_news_days=False,       # True = trade news days instead of skipping them
-                name='CFD BUY RTH 10-12 e1.5 st1-1.5'),
 
-EmaRegimeStrategy('NAS100', side='SELL', entry_atr=4, stop_atr=0.5, target_atr=0.75,
-                entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
-                news_calendar=news,          # omit to trade every day
-                trade_news_days=False,       # True = trade news days instead of skipping them
-                name='CFD SELL RTH 10-12 e4 st0.5-0.75'),
-EmaRegimeStrategy('NAS100', side='BUY', entry_atr=2, stop_atr=1, target_atr=2,
-                entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
-                news_calendar=news,          # omit to trade every day
-                trade_news_days=False,       # True = trade news days instead of skipping them
-                name='CFD BUY RTH 10-12 e2 st12'),
-]
 
-# tick_loader is unused in BAR_DRIVEN, hence None.
-# conflict_tp_ratio: share of bars spanning BOTH stop and target to count as target (0.0 = stop-first).
-cfd_engine = run_backtest(cfd_data, cfd_strategies, None, mode='BAR_DRIVEN', conflict_tp_ratio=0.0)
-print(cfd_engine)
-cfd_engine.strategy_report()
-print(cfd_engine.conflict_report())   # {'conflicted_bars': n, 'counted_as_target': n, ...}
-cfd_engine.export_trades('out/cfd_trades.csv')
+# EmaRegimeStrategy('NAS100', side='SELL', entry_atr=2.5, stop_atr=0.5, target_atr=1,
+#                 entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
+#                 news_calendar=news,          # omit to trade every day
+#                 trade_news_days=False,       # True = trade news days instead of skipping them
+#                 name='CFD SELL RTH 10-12 e2.5 st0.5-1'),
+# EmaRegimeStrategy('NAS100', side='BUY', entry_atr=1.5, stop_atr=1, target_atr=1.5,
+#                 entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
+#                 news_calendar=news,          # omit to trade every day
+#                 trade_news_days=False,       # True = trade news days instead of skipping them
+#                 name='CFD BUY RTH 10-12 e1.5 st1-1.5'),
+
+# EmaRegimeStrategy('NAS100', side='SELL', entry_atr=4, stop_atr=0.5, target_atr=0.75,
+#                 entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
+#                 news_calendar=news,          # omit to trade every day
+#                 trade_news_days=False,       # True = trade news days instead of skipping them
+#                 name='CFD SELL RTH 10-12 e4 st0.5-0.75'),
+# EmaRegimeStrategy('NAS100', side='BUY', entry_atr=2, stop_atr=1, target_atr=2,
+#                 entry_window=(time(10, 0), time(12, 0)), eod_exit=time(16, 0),
+#                 news_calendar=news,          # omit to trade every day
+#                 trade_news_days=False,       # True = trade news days instead of skipping them
+#                 name='CFD BUY RTH 10-12 e2 st12'),
+# ]
+
+# # tick_loader is unused in BAR_DRIVEN, hence None.
+# # conflict_tp_ratio: share of bars spanning BOTH stop and target to count as target (0.0 = stop-first).
+# cfd_engine = run_backtest(cfd_data, cfd_strategies, None, mode='BAR_DRIVEN', conflict_tp_ratio=0.0)
+# print(cfd_engine)
+# cfd_engine.strategy_report()
+# print(cfd_engine.conflict_report())   # {'conflicted_bars': n, 'counted_as_target': n, ...}
+# cfd_engine.export_trades('out/cfd_trades.csv')
+
+#___________________________________________________
 
 # Equity runs off the trades frame, so it can be re-simulated without redoing the backtest.
 # risk_per_trade takes a dict keyed by strategy_name for per-strategy weights (0.0 drops one).
-equity = EquitySimulator(cfd_engine.trades_dataframe(), r_value_usd=100, risk_per_trade=1.0,
+equity = EquitySimulator('out/cfd_trades.csv', r_value_usd=100, risk_per_trade=1.0,
                          max_open_risk=3.0, starting_equity=10_000)
-equity.report()                       # curve / monthly_returns() / by_strategy() for the detail
+equity.report(log_to='out/backtest_log.csv', label='cfd 8 strats cap3')   # one row per run
+                                      # curve / monthly_returns() / by_strategy() for the detail
 
 
 

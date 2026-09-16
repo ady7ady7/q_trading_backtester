@@ -63,7 +63,9 @@ class EquitySimulator:
 
         # A path is as good as a frame here: re-simulating an exported run is the common case,
         # and it should not require the caller to remember to read the CSV first.
-        df = pd.read_csv(trades) if isinstance(trades, (str, Path)) else trades.copy()
+        from_path = isinstance(trades, (str, Path))
+        self.source = str(trades) if from_path else ''
+        df = pd.read_csv(trades) if from_path else trades.copy()
 
         missing = {'strategy_name', 'entry_time', 'exit_time', 'r_multiple'} - set(df.columns)
         if missing:
@@ -304,8 +306,75 @@ class EquitySimulator:
             trades=('pnl_r', 'size'), pnl_r=('pnl_r', 'sum'), pnl_usd=('pnl_usd', 'sum'),
         ).round(2)
 
-    def report(self) -> None:
-        """Print the metrics, the per-strategy breakdown and yearly PnL."""
+    def log_run(
+        self,
+        file_path: str = 'out/backtest_log.csv',
+        label: str = '',
+        notes: str = '',
+        source: str = '',
+    ) -> pd.DataFrame:
+        """
+        Append this simulation to a running log, one row per run.
+
+        The row carries the metrics next to the configuration that produced them — risk weights,
+        the open-risk cap, the money value of R, which strategies were included — because a
+        metric without its settings is unreadable a week later. Columns are the union across
+        appends, so adding a metric later does not break older rows.
+
+        Args:
+            file_path: CSV to append to; created with a header if absent.
+            label: Short name for this run, e.g. 'cfd 8 strats cap3'.
+            notes: Anything worth remembering about the run.
+            source: Where the trades came from — set automatically when the simulator was given
+                a path.
+
+        Returns:
+            The single-row DataFrame that was appended.
+        """
+        stats = self.metrics()
+        if not stats:
+            logger.warning('Nothing simulated, so nothing logged.')
+            return pd.DataFrame()
+
+        risk = self.risk_per_trade
+        row = {
+            'run_at': pd.Timestamp.now().isoformat(timespec='seconds'),
+            'label': label,
+            'trades_source': source or self.source,
+            **stats,
+            'r_value_usd': self.r_value_usd,
+            'starting_equity': self.starting_equity,
+            'max_open_risk': self.max_open_risk,
+            'risk_per_trade': (f'dict:{risk}' if isinstance(risk, dict) else risk),
+            'default_risk': self.default_risk,
+            'strategies': ' | '.join(sorted(self.curve['strategy_name'].unique())),
+            'first_trade': self.curve.index.min().date().isoformat(),
+            'last_trade': self.curve.index.max().date().isoformat(),
+            'notes': notes,
+        }
+        new_row = pd.DataFrame([row])
+
+        destination = Path(file_path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.exists():
+            existing = pd.read_csv(destination)
+            combined = pd.concat([existing, new_row], ignore_index=True)
+        else:
+            combined = new_row
+        combined.to_csv(destination, index=False)
+
+        logger.info(f'Logged run to {destination} (now {len(combined)} runs).')
+        return new_row
+
+    def report(self, log_to: Optional[str] = None, label: str = '', notes: str = '') -> None:
+        """
+        Print the metrics, the per-strategy breakdown and yearly PnL.
+
+        Args:
+            log_to: Also append this run to that CSV, e.g. 'out/backtest_log.csv'.
+            label: Short name for the logged row.
+            notes: Free-text note for the logged row.
+        """
         stats = self.metrics()
         if not stats:
             print('No trades to simulate.')
@@ -341,3 +410,6 @@ class EquitySimulator:
         ).round(2)
         print(yearly.to_string())
         print()
+
+        if log_to:
+            self.log_run(log_to, label=label, notes=notes)
