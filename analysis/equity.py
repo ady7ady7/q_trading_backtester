@@ -1,5 +1,6 @@
 """Equity simulation over a set of completed trades."""
 
+from pathlib import Path
 from typing import Iterable, Optional
 import logging
 import numpy as np
@@ -32,7 +33,8 @@ class EquitySimulator:
     an equity curve in R cannot include them.
 
     Args:
-        trades: DataFrame from trades_dataframe(), or one read back from its CSV.
+        trades: DataFrame from trades_dataframe(), or a path to a CSV exported by
+            export_trades().
         r_value_usd: Money value of 1R, applied after risk weighting.
         risk_per_trade: R risked per position — a float for every strategy alike, or a dict
             keyed by strategy_name for per-strategy weights. Missing keys default to
@@ -45,7 +47,7 @@ class EquitySimulator:
 
     def __init__(
         self,
-        trades: pd.DataFrame,
+        trades: pd.DataFrame | str | Path,
         r_value_usd: float = 100.0,
         risk_per_trade: float | dict = 1.0,
         max_open_risk: Optional[float] = 3.0,
@@ -59,7 +61,14 @@ class EquitySimulator:
         self.default_risk = default_risk
         self.starting_equity = starting_equity
 
-        df = trades.copy()
+        # A path is as good as a frame here: re-simulating an exported run is the common case,
+        # and it should not require the caller to remember to read the CSV first.
+        df = pd.read_csv(trades) if isinstance(trades, (str, Path)) else trades.copy()
+
+        missing = {'strategy_name', 'entry_time', 'exit_time', 'r_multiple'} - set(df.columns)
+        if missing:
+            raise ValueError(f'trades is missing required columns: {sorted(missing)}')
+
         if strategies is not None:
             df = df[df['strategy_name'].isin(set(strategies))]
 
