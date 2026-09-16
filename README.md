@@ -154,13 +154,12 @@ the Monte Carlo drawdown distribution is the input to it.
 
 ## Development log
 
-**Dec 2025 – Jun 2026 · written by hand, no AI** — alongside PCEP and PCAP study. The object model
+**Dec 2025 – Jun 2026 · written by hand, alongside PCAP study. The object model
 first: `Trade`, `Position`, `PositionManager`, `BacktestEngine`, `BaseStrategy`, then the LPP pivot
 strategy on it. Databento tick data pulled in May (230 days of NQ, cost-checked before the call),
-then multi-asset support reworked through the strategy and base classes. Left the project for a
-while at that point.
+then multi-asset support reworked through the strategy and base classes. Left the project for a while at that point.
 
-**Jun – Sep 2026 · with Claude Code** — picked it back up for actual trading use. The tick loader
+**Jun – Sep 2026 · with LLM** — picked it back up for actual trading use. The tick loader
 was the handover point; from there: the tick and bar runners, trades DataFrame and CSV export,
 conflicted-bar accounting, the news filter, `EquitySimulator` and `MonteCarlo`. This stretch is
 also where most of the measured bugs above were found — the tooling made it practical to check the

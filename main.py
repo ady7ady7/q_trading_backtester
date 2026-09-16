@@ -522,11 +522,6 @@ if __name__ == '__main__':
         # 2025-09-15 to 2026-05-03 and takes a few minutes to index.
     )
     nq_tick_loader.load_and_index_chunked()
-
-    # entry_atr / stop_atr / target_atr are all 1.0: the entry rests one ATR below the extreme
-    # in a bull block (above it in a bear block), the stop sits one ATR beyond the entry, and the
-    # target is one ATR back — which lands exactly on the extreme, the deepest target §5.2 allows.
-    regime_strategies = [
         
         EmaRegimeStrategy('NQ', side='SELL', entry_atr=5, stop_atr=3, target_atr=7,
                           entry_window=(time(3, 0), time(5, 0)), eod_exit=time(9, 0),
