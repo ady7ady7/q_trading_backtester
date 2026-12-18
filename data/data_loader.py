@@ -8,6 +8,14 @@ Data loading module for AlgoBacktest
 from typing import Optional
 import pandas as pd
 
+try:
+    from data_paths import resolve as _resolve_data_path
+except ImportError:  # uruchomienie spoza katalogu projektu
+    import sys as _sys
+    from pathlib import Path as _Path
+    _sys.path.insert(0, str(_Path(__file__).resolve().parent.parent))
+    from data_paths import resolve as _resolve_data_path
+
 
 class DataLoader:
     '''
@@ -21,7 +29,8 @@ class DataLoader:
     def __init__(self, file_path: str) -> None:
         '''Initialize the DataLoader class with file path'''
         print('DataLoader initialized.')
-        self.filepath = file_path
+        # Duze pliki zyja we wspolnym magazynie poza repo - patrz data_paths.py.
+        self.filepath = _resolve_data_path(file_path)
         self.columns = []
         
     def __repr__(self):

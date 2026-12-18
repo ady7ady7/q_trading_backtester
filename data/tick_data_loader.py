@@ -4,6 +4,14 @@ from typing import Optional
 import pandas as pd
 import logging
 
+try:
+    from data_paths import resolve as _resolve_data_path
+except ImportError:  # uruchomienie spoza katalogu projektu
+    import sys as _sys
+    from pathlib import Path as _Path
+    _sys.path.insert(0, str(_Path(__file__).resolve().parent.parent))
+    from data_paths import resolve as _resolve_data_path
+
 logger = logging.getLogger(__name__)
 
 
@@ -36,7 +44,8 @@ class TickDataLoader:
         start_date: Optional[object] = None,
         end_date: Optional[object] = None,
     ) -> None:
-        self.file_path = file_path
+        # Duze pliki zyja we wspolnym magazynie poza repo - patrz data_paths.py.
+        self.file_path = _resolve_data_path(file_path)
         self.timestamp_col = timestamp_col
         self.timezone = timezone
         self.chunk_size = chunk_size
