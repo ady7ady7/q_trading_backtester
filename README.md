@@ -121,17 +121,22 @@ The backtester is built in OOP paradigm, and every single position/trade/strateg
 | `strategies/ema_regime_strategy.py` | Regime/EMA-based strategy — _private, not in this repo_ |
 | `strategies/lpp_strategy.py` | Pivot-level strategy (the original one) | 
 | `strategies/bucket_strategy.py` | Volume-delta strategy — _private, not in this repo_ |
+| `strategies/gbo_strategy.py` | Breakout strategy on gold — _private, not in this repo_ |
+| `strategies/month_turn_strategy.py` | NQ-bonds directional strategy — _private, not in this repo_ |
+| `strategies/mr_indices_strategy.py` | Mean-reversion strategy on indices — _private, not in this repo_ |
+| `strategies/mon_amindex_strategy.py` | mon_amindex_strat — _private, not in this repo_ |
+| `strategies/mr_night_strategy.py` | Overnight mean reversion on indices — _private, not in this repo_ |
 | `data/tick_data_loader.py` | Tick CSV, chunked, indexed per day |
 | `data/news_calendar.py` | Economic-event days |
 | `analysis/equity.py` | Equity curve, drawdown, portfolio metrics, run logs |
 | `analysis/monte_carlo.py` | Four resampling methods and the four questions they answer |
-| `main.py` | The four runners and worked configurations |
+| `main.py` | The runners and worked configurations |
 
 Each module's docstrings carry the detail — the fill conventions, the anti-lookahead guarantees,
 which Monte Carlo method suits which strategy and why. `MonteCarlo` and `BacktestEngine` are the
 two worth reading first.
 
-Two strategies are kept private. The framework runs them, but a working edge is not something I
+Seven strategies are kept private. The framework runs them, but a working edge is not something I
 publish; `LPPStrategy` is public and shows what a strategy has to implement.
 
 ## Caveats worth knowing
@@ -173,3 +178,31 @@ engine against the raw tape instead of trusting it.
 ## Stack
 
 Python 3.10+, pandas, numpy. Tick data via the Databento client.
+
+## Data file naming
+
+Market data files carry a source tag at the end of the name:
+
+| Tag | Source | Column schema |
+|---|---|---|
+| `_eobi` | Databento (exchange order book) | `candle_open, candle_close, open, high, low, close, bid_volume, ask_volume, vwap_rth, vwap_full` |
+| `_cfd` | Dukascopy (CFD series) | `timestamp, open, high, low, close, volume` |
+| `_cex` | CCXT (crypto exchanges) | `timestamp, open, high, low, close, volume` |
+
+Why: the same instrument can exist in two versions sharing a base name while
+holding completely different numbers. A real case from these repos — `NQ_M5_OHLC`
+existed as a Dukascopy series (2015–2026) **and** as an EOBI set (2025–2026).
+Without a tag it is easy to swap a backtest's input data and not notice: nothing
+raises, the results are just different.
+
+The tag goes at the **end** on purpose. Downstream code extracts the symbol with
+`split('_')[0]` (and `[1]` for crypto pairs), so a trailing segment leaves that
+parsing untouched.
+
+Generated files are tagged automatically:
+- `cross-market-etl-pipeline` — `csv_writer.generateFilename(..., sourceTag)`
+- `q_trading_backtester/data_download.py` — writes `nq_trades_data_eobi.dbn.zst`
+  straight into the shared store
+
+Untagged names still resolve: the mappings in `data_paths.py` and
+`shared/config.py` accept both forms.
